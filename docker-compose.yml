@@ -1,0 +1,139 @@
+version: '3.8'
+
+services:
+  # ==================== DATABASES ====================
+  app_db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: applications
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+    ports:
+      - "5433:5432"
+    volumes:
+      - app_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  doc_db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: documents
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+    ports:
+      - "5434:5432"
+    volumes:
+      - doc_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  dec_db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: decisions
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+    ports:
+      - "5435:5432"
+    volumes:
+      - dec_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ==================== RABBITMQ ====================
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ==================== MICROSERVICES ====================
+  applications:
+    build: ./ApplicationService
+    ports:
+      - "5001:80"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:80
+      - ConnectionStrings__DefaultConnection=Host=app_db;Database=applications;Username=postgres;Password=postgres123
+      - Services__DocumentService=http://documents:80
+      - Services__DecisionService=http://decisions:80
+      - RabbitMQ__Host=rabbitmq
+      - RabbitMQ__Port=5672
+    depends_on:
+      app_db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  documents:
+    build: ./DocumentService
+    ports:
+      - "5002:80"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:80
+      - ConnectionStrings__DefaultConnection=Host=doc_db;Database=documents;Username=postgres;Password=postgres123
+    depends_on:
+      doc_db:
+        condition: service_healthy
+
+  decisions:
+    build: ./DecisionService
+    ports:
+      - "5003:80"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:80
+      - ConnectionStrings__DefaultConnection=Host=dec_db;Database=decisions;Username=postgres;Password=postgres123
+      - RabbitMQ__Host=rabbitmq
+      - RabbitMQ__Port=5672
+    depends_on:
+      dec_db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  # ==================== API GATEWAY ====================
+  gateway:
+    build: ./ApiGateway
+    ports:
+      - "8080:80"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:80
+    depends_on:
+      - applications
+      - documents
+      - decisions
+
+  # ==================== WEB UI ====================
+  webui:
+    build: ./WebUI
+    ports:
+      - "3000:80"
+    depends_on:
+      - gateway
+
+volumes:
+  app_db_data:
+  doc_db_data:
+  dec_db_data:
